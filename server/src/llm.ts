@@ -29,9 +29,31 @@ export function extractDelta(payload: string): string {
   return typeof text === "string" ? text : "";
 }
 
-export function classifyFailure(status: number, body: string): LlmError | null {
+function providerMessage(body: string): string {
+  try {
+    const j = JSON.parse(body);
+    const m = j?.error?.message ?? j?.message;
+    if (typeof m === "string") return m.slice(0, 160);
+  } catch {
+    /* not JSON */
+  }
+  return body.replace(/\s+/g, " ").trim().slice(0, 160);
+}
+
+/** Safe description of the configured key (first 4 characters and length only) for debugging. */
+export function keyHint(key: string): string {
+  return key ? `The key the server sees starts with "${key.slice(0, 4)}" and is ${key.length} characters long.` : "The server sees no key.";
+}
+
+export function classifyFailure(status: number, body: string, key: string = cfg.llmApiKey): LlmError | null {
   const b = body.toLowerCase();
-  if (status === 401 || status === 403) return new LlmError("bad_key", "The LLM API key was rejected. Check LLM_API_KEY.");
+  if (status === 401 || status === 403) {
+    const detail = providerMessage(body);
+    return new LlmError(
+      "bad_key",
+      `The provider rejected the request (HTTP ${status}${detail ? `: ${detail}` : ""}). ${keyHint(key)} Re-paste LLM_API_KEY in Render with no spaces or quotes, or create a new key.`,
+    );
+  }
   if (status === 404 || b.includes("model_not_found") || b.includes("does not exist"))
     return new LlmError("model_not_found", "A configured model was not found. Update LLM_MODELS with IDs from your provider's live model list.");
   if (status === 413 || b.includes("request too large") || b.includes("context length") || b.includes("too large"))
